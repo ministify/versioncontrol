@@ -1,0 +1,1370 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head> 
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevHub v20.5 | Persistent Backup</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-body: #1e1e1e;          
+            --bg-panel: #242424;        
+            --bg-header: #303030;        
+            --bg-active: #383838;        
+            --bg-menu: #2d2d2d;
+            --border: #454545;        
+            --text-main: #ffffff;
+            --text-muted: #9a9a9a;
+            --accent: #3584e4;        
+            --danger: #e01b24;        
+            --success: #2ec27e;
+            --warning: #f5c211;
+            --line-number: #5e5e5e;
+            --timeline-line: #454545;
+            
+            /* Heatmap Levels */
+            --heat-0: #2d2d2d;
+            --heat-1: #1c3652;
+            --heat-2: #255a8c;
+            --heat-3: #3584e4;
+            --heat-4: #78aeed;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            height: 100vh; width: 100vw;
+            display: flex; overflow: hidden;
+            font-size: 14px; user-select: none;
+        }
+
+        /* --- LAYOUT --- */
+        #main-area { flex-grow: 1; display: flex; flex-direction: column; background: var(--bg-body); position: relative; min-width: 0; }
+        
+        /* SCROLL FIX APPLIED HERE */
+        #right-panel { 
+            width: 340px; 
+            background: var(--bg-panel); 
+            border-left: 1px solid var(--border); 
+            display: flex; 
+            flex-direction: column; 
+            flex-shrink: 0; 
+            height: 100vh; /* Explicit height */
+            overflow: hidden; /* Stop panel from expanding */
+        }
+        
+        #rp-explorer { 
+            flex-grow: 1; 
+            display: flex; 
+            flex-direction: column; 
+            min-height: 0; /* CRITICAL: Allows flex child to scroll */
+            overflow: hidden; 
+        }
+
+        /* --- UI COMPONENTS --- */
+        .panel-header { height: 40px; padding: 0 12px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 11px; letter-spacing: 0.05em; color: var(--text-muted); text-transform: uppercase; flex-shrink: 0; }
+        .editor-header { height: 50px; background: var(--bg-header); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; padding: 0 16px; flex-shrink: 0; }
+        
+        .list-container { 
+            flex-grow: 1; 
+            overflow-y: auto; 
+            padding-top: 5px; 
+            padding-bottom: 40px; /* Extra padding at bottom */
+        }
+
+        /* Search Toolbar */
+        #search-toolbar {
+            height: 40px; background: #2a2a2a; border-bottom: 1px solid var(--border);
+            display: none; align-items: center; padding: 0 12px; gap: 8px; flex-shrink: 0;
+        }
+        #search-toolbar.active { display: flex; }
+        .search-input { background: #151515; border: 1px solid #444; color: white; padding: 4px 8px; font-size: 12px; border-radius: 4px; outline: none; width: 150px; font-family: 'JetBrains Mono', monospace; }
+        .search-input:focus { border-color: var(--accent); }
+
+        /* Explorer Items */
+        .repo-wrapper { border-bottom: 1px solid #2a2a2a; } 
+        .repo-item { padding: 8px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; color: #ccc; border-left: 3px solid transparent; font-size: 13px; transition: background 0.1s; min-height: 36px; }
+        .repo-item:hover { background: var(--bg-active); color: white; }
+        .repo-item.active { background: var(--bg-active); color: white; font-weight: 600; border-left-color: var(--accent); }
+        .toggle-btn { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--text-muted); transition: transform 0.2s; flex-shrink: 0; }
+        .toggle-btn:hover { background: rgba(255,255,255,0.1); color: white; }
+        .toggle-btn.expanded { transform: rotate(90deg); color: var(--accent); }
+        .pin-icon { width: 12px; height: 12px; color: gold; display: none; margin-right: 6px; }
+        .repo-item.pinned .pin-icon { display: block; }
+        
+        .timestamp { font-size: 11px; color: #ffffff; font-family: 'JetBrains Mono', monospace; margin-left: auto; white-space: nowrap; }
+        .repo-item.active .timestamp { color: #ffffff; font-weight: bold; }
+
+        /* Version Grouping */
+        .version-tree-wrapper { background: rgba(0,0,0,0.2); padding: 0; display: none; border-top: 1px solid #333; }
+        .version-tree-wrapper.visible { display: block; }
+        .version-group-header { font-size: 10px; font-weight: 700; color: #666; padding: 6px 12px 2px 34px; text-transform: uppercase; margin-top: 4px; }
+        .version-item { padding: 4px 12px 4px 34px; cursor: pointer; display: flex; align-items: center; gap: 8px; color: #888; font-size: 12px; position: relative; }
+        .version-item:hover { color: white; background: rgba(255,255,255,0.03); }
+        .version-item.current { color: var(--accent); font-weight: 600; }
+        .version-item::before { content: ''; position: absolute; left: 19px; top: 0; bottom: 0; width: 1px; background: var(--timeline-line); }
+        .version-item::after { content: ''; position: absolute; left: 15px; top: 50%; width: 8px; height: 8px; border-radius: 50%; background: var(--bg-panel); border: 2px solid #555; transform: translateY(-50%); }
+        .version-item:hover::after { border-color: white; }
+        .version-item.current::after { border-color: var(--accent); background: var(--accent); }
+
+        /* --- SCALABLE HEATMAP --- */
+        .heatmap-container { 
+            display: grid; 
+            grid-template-columns: repeat(53, 1fr); 
+            grid-template-rows: repeat(7, 1fr); 
+            grid-auto-flow: column; 
+            gap: 3px; 
+            padding: 15px; 
+            width: 100%; 
+            aspect-ratio: 53 / 7; 
+            box-sizing: border-box;
+        }
+        .heatmap-day { width: 100%; height: 100%; border-radius: 2px; background: var(--heat-0); }
+        .heatmap-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 10px; color: #888; padding: 0 15px 15px; }
+        .legend-box { width: 10px; height: 10px; border-radius: 2px; }
+
+        /* --- SIMPLE EDITOR --- */
+        .editor-container { flex-grow: 1; position: relative; display: flex; overflow: hidden; background: var(--bg-body); }
+        .line-numbers { width: 45px; background: var(--bg-body); border-right: 1px solid var(--border); color: var(--line-number); text-align: right; padding: 10px 8px 10px 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.5; z-index: 10; user-select: none; overflow: hidden; }
+        #code-editor { flex-grow: 1; background: var(--bg-body); color: var(--text-main); border: none; outline: none; padding: 10px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.5; resize: none; white-space: pre; overflow: auto; }
+
+        /* Drag Overlay */
+        #drag-overlay { position: absolute; inset: 0; background: rgba(53, 132, 228, 0.2); border: 4px dashed var(--accent); z-index: 100; display: none; pointer-events: none; justify-content: center; align-items: center; color: white; font-weight: bold; font-size: 20px; backdrop-filter: blur(2px); }
+        body.dragging #drag-overlay { display: flex; }
+
+        /* Buttons & Fedora UI */
+        .btn-fedora { background: #454545; color: white; border: none; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 12px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+        .btn-fedora:hover { background: #5a5a5a; }
+        .btn-fedora.primary { background: var(--accent); }
+        .btn-fedora.success { background: var(--success); color: #000; }
+        .btn-fedora.danger { background: var(--danger); }
+        .btn-icon { width: 24px; height: 24px; border-radius: 4px; color: var(--text-main); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .btn-icon:hover { background: rgba(255,255,255,0.1); }
+        .icon-sm { width: 14px; height: 14px; stroke-width: 2; }
+
+        /* Overlays */
+        #preview-modal, #dialog-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; z-index: 50; align-items: center; justify-content: center; backdrop-filter: blur(2px); }
+        #preview-modal.active, #dialog-overlay.active { display: flex; }
+        .fedora-window { background: var(--bg-body); display: flex; flex-direction: column; border-radius: 8px; border: 1px solid var(--border); box-shadow: 0 10px 40px rgba(0,0,0,0.5); overflow: hidden; }
+        .fedora-titlebar { background: var(--bg-header); height: 40px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; padding: 0 12px; flex-shrink: 0; }
+        .fedora-close { width: 24px; height: 24px; border-radius: 50%; background: #454545; color: white; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+        .fedora-close:hover { background: var(--danger); }
+        .dialog-content { padding: 20px; width: 400px; max-width: 90vw; }
+        .form-group { margin-bottom: 15px; }
+        .form-label { display: block; font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase; }
+        .form-input { width: 100%; background: #1a1a1a; border: 1px solid var(--border); color: white; padding: 8px 12px; border-radius: 6px; font-size: 13px; outline: none; }
+        .form-input:focus { border-color: var(--accent); }
+        .dialog-btn-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 15px; }
+        .helper-text { font-size: 12px; color: #999; margin-bottom: 15px; line-height: 1.4; background: #2a2a2a; padding: 8px; border-radius: 4px; border: 1px dashed #454545; }
+
+        /* Context Menu */
+        #context-menu { position: fixed; z-index: 100; background: var(--bg-menu); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); display: none; flex-direction: column; min-width: 150px; }
+        .ctx-item { padding: 8px 12px; font-size: 12px; color: #eee; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+        .ctx-item:hover { background: var(--accent); color: white; }
+        .ctx-sep { height: 1px; background: var(--border); margin: 2px 0; }
+        .ctx-danger:hover { background: var(--danger); }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-thumb { background: #454545; border-radius: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+
+        /* Status Indicators */
+        .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; }
+        .status-saved { background-color: var(--text-muted); }
+        .status-draft { background-color: var(--warning); box-shadow: 0 0 5px var(--warning); }
+
+        /* --- DIFF VIEWER --- */
+        #diff-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none; z-index: 60; align-items: center; justify-content: center; backdrop-filter: blur(4px); }
+        #diff-modal.active { display: flex; }
+        .diff-window { width: 95vw; height: 90vh; background: var(--bg-body); display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); overflow: hidden; }
+        .diff-grid { display: grid; grid-template-columns: 1fr 1fr; flex-grow: 1; overflow: hidden; position: relative; }
+        .diff-pane { overflow: auto; background: #1e1e1e; font-family: 'JetBrains Mono', monospace; font-size: 13px; white-space: pre; position: relative; }
+        .diff-header-row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+        .diff-col-header { padding: 8px 12px; font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; border-right: 1px solid var(--border); display: flex; justify-content: space-between; }
+        .diff-line { display: flex; line-height: 1.5; padding: 0; min-height: 19.5px; } /* Fixed height for alignment */
+        .diff-num { width: 40px; text-align: right; padding-right: 10px; color: #5e5e5e; border-right: 1px solid #333; user-select: none; background: #252525; flex-shrink: 0; }
+        .diff-content { padding-left: 10px; flex-grow: 1; white-space: pre-wrap; word-break: break-all; }
+
+        /* Status Colors */
+        .diff-mod-old { background: rgba(224, 27, 36, 0.15); }
+        .diff-mod-new { background: rgba(46, 194, 126, 0.15); }
+        .diff-empty { background: #151515; background-image: linear-gradient(45deg, #1a1a1a 25%, transparent 25%, transparent 75%, #1a1a1a 75%, #1a1a1a), linear-gradient(45deg, #1a1a1a 25%, transparent 25%, transparent 75%, #1a1a1a 75%, #1a1a1a); background-size: 10px 10px; background-position: 0 0, 5px 5px; }
+    </style>
+</head>
+<body onclick="hideContextMenu()" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event)">
+
+    <div id="context-menu"></div>
+    <div id="drag-overlay">Drop file to Import</div>
+    
+    <input type="file" id="file-upload" accept=".json,.html,.htm,.txt,.js,.css,.md" style="display: none;" onchange="handleFileSelect(event)">
+
+    <main id="main-area">
+        <div class="editor-header">
+            <div class="flex items-center gap-3">
+                <span class="text-gray-400 font-medium text-xs">Active Repo /</span>
+                <span class="font-bold text-white text-sm" id="current-repo-label">No Selection</span>
+                <span id="draft-badge" style="display:none; background:#f5c211; color:black; font-size:9px; padding:2px 4px; border-radius:3px; font-weight:bold;">UNSAVED</span>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="revertToHead()" class="btn-icon" title="Discard Changes & Revert to Last Commit">
+                    <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg>
+                </button>
+                <button onclick="downloadActiveFile()" class="btn-icon" title="Download Code">
+                    <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                </button>
+                <div style="width:1px; background:#454545; height:20px; margin: 0 4px;"></div>
+                <button onclick="openPreview()" class="btn-fedora" title="Run Preview">
+                    <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    <span>Run</span>
+                </button>
+                <button onclick="openCommitDialog()" class="btn-fedora primary">
+                    <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path></svg>
+                    <span>Commit</span>
+                </button>
+            </div>
+        </div>
+
+        <div id="search-toolbar">
+            <input type="text" id="find-input" class="search-input" placeholder="Find..." onkeydown="if(event.key==='Enter') findNext()">
+            <input type="text" id="replace-input" class="search-input" placeholder="Replace..." onkeydown="if(event.key==='Enter') replaceOne()">
+            <button class="btn-fedora" onclick="findNext()" title="Find Next">></button>
+            <button class="btn-fedora" onclick="replaceOne()">Replace</button>
+            <button class="btn-fedora" onclick="replaceAll()">All</button>
+            <button class="btn-icon" onclick="toggleSearch()">✕</button>
+        </div>
+
+        <div class="editor-container">
+            <div id="line-numbers" class="line-numbers">1</div>
+            <textarea id="code-editor" placeholder="// Select a project... (Ctrl+F to search, Drag files to import)" spellcheck="false" oninput="handleEditorInput()" onscroll="syncScroll()" onkeydown="handleKey(event)" onclick="updateCursorStats()" onkeyup="updateCursorStats()"></textarea>
+        </div>
+        
+        <div class="bg-[#303030] text-[#9a9a9a] text-[10px] px-3 py-1 border-t border-[#454545] flex justify-between flex-shrink-0">
+            <div class="flex gap-4">
+                <span id="stat-lines">Ln 1, Col 1</span>
+                <span id="stat-save-status" class="flex items-center"><span class="status-dot status-saved"></span>Synced</span>
+            </div>
+            <span>DevHub v20.5 (Auto-Backup)</span>
+        </div>
+    </main>
+
+    <aside id="right-panel">
+        <div id="rp-explorer">
+            <div class="panel-header">
+                <span>Repositories</span>
+                <div class="flex gap-1">
+                    <button onclick="toggleFullscreen()" class="btn-icon" title="Toggle Fullscreen">
+                          <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                    </button>
+                    <button onclick="enableAutoBackup()" id="btn-auto-backup" class="btn-icon" title="Enable Auto-Backup to Disk" style="color: #9a9a9a;">
+                        <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                    </button>
+                    <button onclick="openHeatmapDialog()" class="btn-icon" title="View Activity Log">
+                        <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+                    </button>
+                    <button onclick="openDataDialog()" class="btn-icon" title="Backup/Restore Library">
+                        <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"></path></svg>
+                    </button>
+                    <button onclick="openRepoDialog()" class="btn-icon" title="New Repo">
+                        <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="p-2 bg-[#242424] border-b border-[#454545] flex-shrink-0">
+                <input type="text" id="repo-search" class="w-full bg-[#1a1a1a] border border-[#454545] text-white px-2 py-1 rounded text-xs focus:border-[#3584e4] outline-none" placeholder="Find repository..." oninput="filterRepos()">
+            </div>
+            <div id="project-list" class="list-container custom-scrollbar"></div>
+        </div>
+    </aside>
+
+    <div id="preview-modal">
+        <div class="fedora-window" style="width:90vw; height:90vh; display:flex; flex-direction:column;">
+            <div class="fedora-titlebar">
+                <span class="font-bold text-sm">Preview</span>
+                <button onclick="closePreview()" class="fedora-close">✕</button>
+            </div>
+            <iframe id="preview-frame" class="flex-grow border-0 bg-white"></iframe>
+        </div>
+    </div>
+
+    <div id="diff-modal">
+        <div class="diff-window">
+            <div class="fedora-titlebar">
+                <span class="font-bold text-sm">Version Comparison</span>
+                <button onclick="closeDiff()" class="fedora-close">✕</button>
+            </div>
+            <div class="diff-header-row">
+                <div class="diff-col-header" id="diff-title-left">Original</div>
+                <div class="diff-col-header">
+                    <span>Current Editor</span>
+                    <button onclick="mergeToCurrent()" class="btn-fedora primary" style="padding: 2px 8px; font-size: 10px; height: 20px;">Restore This</button>
+                </div>
+            </div>
+            <div class="diff-grid">
+                <div id="diff-left" class="diff-pane custom-scrollbar" onscroll="syncDiffScroll('left')"></div>
+                <div id="diff-right" class="diff-pane custom-scrollbar" onscroll="syncDiffScroll('right')"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="dialog-overlay">
+        <div class="fedora-window">
+            <div class="fedora-titlebar">
+                <span class="font-bold text-sm" id="dialog-title">Prompt</span>
+                <button onclick="closeDialog()" class="fedora-close">✕</button>
+            </div>
+            <div class="dialog-content">
+                <div id="dialog-body"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const DB_CONFIG = { name: 'DevHub_V18_DB', version: 2, storeName: 'projects' };
+        let db = null, repos = [], activeRepoId = null;
+        let expandedRepos = new Set();
+        let ctxTarget = null;
+        let dialogCallback = null;
+        let importDataCache = null;
+        let autoSaveTimer = null;
+        
+        // --- AUTO BACKUP VARIABLES ---
+        let backupFileHandle = null;
+        let isBackingUp = false;
+
+        // --- IDB HELPER ---
+        const IDB = {
+            open: () => new Promise((res, rej) => {
+                const req = indexedDB.open(DB_CONFIG.name, DB_CONFIG.version);
+                req.onupgradeneeded = (e) => {
+                    const d = e.target.result;
+                    if (!d.objectStoreNames.contains(DB_CONFIG.storeName)) d.createObjectStore(DB_CONFIG.storeName, { keyPath: 'id' });
+                };
+                req.onsuccess = (e) => res(e.target.result);
+                req.onerror = (e) => rej(e.target.error);
+            }),
+            getAll: (db) => new Promise((res) => {
+                const tx = db.transaction(DB_CONFIG.storeName, 'readonly');
+                const req = tx.objectStore(DB_CONFIG.storeName).getAll();
+                req.onsuccess = () => res(req.result);
+            }),
+            save: (db, item) => new Promise((res) => {
+                const tx = db.transaction(DB_CONFIG.storeName, 'readwrite');
+                tx.objectStore(DB_CONFIG.storeName).put(item);
+                tx.oncomplete = () => res();
+            }),
+            delete: (db, id) => new Promise((res) => {
+                const tx = db.transaction(DB_CONFIG.storeName, 'readwrite');
+                tx.objectStore(DB_CONFIG.storeName).delete(id);
+                tx.oncomplete = () => res();
+            }),
+            clear: (db) => new Promise((res) => {
+                const tx = db.transaction(DB_CONFIG.storeName, 'readwrite');
+                tx.objectStore(DB_CONFIG.storeName).clear();
+                tx.oncomplete = () => res();
+            })
+        };
+
+        window.onload = async () => {
+            db = await IDB.open();
+            await loadData();
+            if(repos.length > 0) selectRepo(repos[0].id);
+            else createNewRepoData("MyFirstApp");
+
+            // --- FORCE BACKUP PROMPT ON LOAD ---
+            setTimeout(promptForAutoBackup, 500);
+        };
+
+        function promptForAutoBackup() {
+            // If already connected (rare on reload, but safe check), skip
+            if (backupFileHandle) return;
+
+            showDialog("Session Safety", 
+                [{ type: 'html', content: `
+                    <div class="helper-text" style="border-color:var(--success);">
+                        <strong>Secure your work:</strong><br>
+                        Connect a local backup file to enable real-time saving to your hard drive.
+                    </div>
+                `}],
+                null,
+                [
+                    { 
+                        text: "Enable Auto-Backup", 
+                        class: "success", 
+                        action: () => { 
+                            closeDialog(); 
+                            enableAutoBackup(); // Valid user gesture triggers file picker
+                        } 
+                    },
+                    { 
+                        text: "Continue Without Backup", 
+                        class: "", 
+                        action: closeDialog 
+                    }
+                ]
+            );
+        }
+
+        async function loadData() {
+            repos = await IDB.getAll(db);
+            repos.sort((a,b) => {
+                if (a.pinned !== b.pinned) return b.pinned ? 1 : -1;
+                return b.updatedAt - a.updatedAt;
+            });
+            renderExplorer();
+        }
+
+        function formatTime(ts) {
+            if(!ts) return '';
+            const d = new Date(parseInt(ts) || ts);
+            const month = d.getMonth() + 1;
+            const day = d.getDate();
+            const year = d.getFullYear().toString().slice(-2);
+            let hours = d.getHours();
+            const minutes = d.getMinutes().toString().padStart(2, '0');
+            const ampm = hours >= 12 ? 'pm' : 'am';
+            hours = hours % 12;
+            hours = hours ? hours : 12; 
+            return `${month}-${day}-${year} ${hours}:${minutes}${ampm}`;
+        }
+
+        // --- FILE SYSTEM ACCESS API ---
+        async function enableAutoBackup() {
+            if (!('showSaveFilePicker' in window)) {
+                alert("Your browser does not support the File System Access API (Try Chrome/Edge/Opera).");
+                return;
+            }
+
+            try {
+                const options = {
+                    suggestedName: `DevHub_AutoBackup_${new Date().toISOString().slice(0,10)}.json`,
+                    types: [{
+                        description: 'JSON Backup',
+                        accept: { 'application/json': ['.json'] },
+                    }],
+                };
+                
+                // 1. Ask user to pick/create a file ONCE
+                backupFileHandle = await window.showSaveFilePicker(options);
+                
+                // 2. Update UI
+                document.getElementById('btn-auto-backup').style.color = 'var(--success)'; // Green
+                document.getElementById('btn-auto-backup').title = "Auto-Backup Active (Writing to Disk)";
+                
+                // 3. Trigger immediate save
+                await writeToBackupFile();
+                
+                alert("Auto-Backup Enabled. Changes will be written to disk automatically.");
+
+            } catch (err) {
+                console.error("Backup cancelled or failed:", err);
+            }
+        }
+
+        async function writeToBackupFile() {
+            if (!backupFileHandle) return;
+            if (isBackingUp) return; 
+
+            try {
+                isBackingUp = true;
+                const writable = await backupFileHandle.createWritable();
+                const dataStr = JSON.stringify(repos, null, 2);
+                await writable.write(dataStr);
+                await writable.close();
+                console.log("Auto-backup written to disk.");
+            } catch (err) {
+                console.error("Auto-backup failed:", err);
+                document.getElementById('btn-auto-backup').style.color = 'var(--danger)';
+                backupFileHandle = null;
+            } finally {
+                isBackingUp = false;
+            }
+        }
+
+        // --- AUTOSAVE LOGIC ---
+        function handleEditorInput() {
+            updateLineNumbers();
+            updateCursorStats();
+            
+            if(!activeRepoId) return;
+
+            const statusEl = document.getElementById('stat-save-status');
+            statusEl.innerHTML = '<span class="status-dot status-draft"></span>Typing...';
+            document.getElementById('draft-badge').style.display = 'block';
+
+            if(autoSaveTimer) clearTimeout(autoSaveTimer);
+
+            autoSaveTimer = setTimeout(async () => {
+                // 1. Get Content
+                const content = document.getElementById('code-editor').value;
+                localStorage.setItem(`devhub_draft_${activeRepoId}`, content);
+
+                // 2. Update In-Memory Repo (Working Directory)
+                const repo = repos.find(r => r.id === activeRepoId);
+                if(repo) {
+                    repo.content = content; // Live update
+                    repo.updatedAt = Date.now();
+                    
+                    // 3. Save to IDB (Persistence)
+                    await IDB.save(db, repo);
+                }
+
+                // 4. Write to Disk if enabled
+                if (backupFileHandle) {
+                    await writeToBackupFile();
+                    statusEl.innerHTML = '<span class="status-dot status-draft"></span>Saved to Disk';
+                } else {
+                    statusEl.innerHTML = '<span class="status-dot status-draft"></span>Saved to IDB';
+                }
+            }, 1000); // 1 second debounce
+        }
+
+        function clearDraft(id) {
+            localStorage.removeItem(`devhub_draft_${id}`);
+            document.getElementById('stat-save-status').innerHTML = '<span class="status-dot status-saved"></span>Synced';
+            document.getElementById('draft-badge').style.display = 'none';
+        }
+
+        // --- FULLSCREEN ---
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen();
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen();
+            }
+        }
+
+        // --- HEATMAP LOGIC ---
+        function openHeatmapDialog() {
+            // 1. Calculate Activity (Heatmap)
+            const activity = {}; 
+            const allCommits = [];
+
+            repos.forEach(r => {
+                if(r.commits) {
+                    r.commits.forEach(c => {
+                        const d = new Date(c.date);
+                        const k = d.toISOString().split('T')[0];
+                        activity[k] = (activity[k] || 0) + 1;
+                        
+                        // Collect for list
+                        allCommits.push({
+                            repoId: r.id,
+                            repoName: r.name,
+                            hash: c.hash,
+                            msg: c.msg,
+                            date: c.date,
+                            rawDate: d
+                        });
+                    });
+                }
+            });
+
+            // Sort newest first
+            allCommits.sort((a,b) => b.rawDate - a.rawDate);
+
+            // 2. Build Heatmap HTML
+            let html = '<div class="heatmap-container">';
+            const today = new Date();
+            for(let i = 370; i >= 0; i--) {
+                const d = new Date();
+                d.setDate(today.getDate() - i);
+                const k = d.toISOString().split('T')[0];
+                const count = activity[k] || 0;
+                let lvl = 'var(--heat-0)';
+                if(count > 0) lvl = 'var(--heat-1)';
+                if(count > 2) lvl = 'var(--heat-2)';
+                if(count > 5) lvl = 'var(--heat-3)';
+                if(count > 10) lvl = 'var(--heat-4)';
+                html += `<div class="heatmap-day" style="background:${lvl}" title="${k}: ${count} commits"></div>`;
+            }
+            html += '</div>';
+            
+            html += `
+                <div class="heatmap-legend">
+                    <span>Less</span>
+                    <div class="legend-box" style="background:var(--heat-0)"></div>
+                    <div class="legend-box" style="background:var(--heat-1)"></div>
+                    <div class="legend-box" style="background:var(--heat-2)"></div>
+                    <div class="legend-box" style="background:var(--heat-3)"></div>
+                    <div class="legend-box" style="background:var(--heat-4)"></div>
+                    <span>More</span>
+                </div>
+            `;
+
+            // 3. Build Searchable List HTML
+            let listHtml = `
+                <div style="margin-top:20px; border-top:1px solid #454545; padding-top:15px;">
+                    <div style="font-size:11px; font-weight:700; color:#9a9a9a; text-transform:uppercase; margin-bottom:8px;">Global Commit History</div>
+                    <input type="text" id="activity-search" class="form-input" placeholder="Search versions, messages, or repos..." style="margin-bottom:10px; width:100%" oninput="filterActivityLog()">
+                    <div id="activity-log-list" class="custom-scrollbar" style="max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;">
+                        ${allCommits.length > 0 ? allCommits.map(c => `
+                            <div class="activity-entry repo-item" onclick="loadFromActivity('${c.repoId}', '${c.hash}')" style="cursor:pointer; padding:8px 12px; border-radius:4px;">
+                                <div style="display:flex; flex-direction:column; gap:2px; width:100%">
+                                    <div style="display:flex; justify-content:space-between; align-items:center">
+                                        <span style="color:var(--accent); font-weight:600; font-size:12px">${c.repoName}</span>
+                                        <span class="timestamp">${formatTime(c.date)}</span>
+                                    </div>
+                                    <div style="font-size:13px; color:#ddd; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${c.msg}</div>
+                                </div>
+                            </div>
+                        `).join('') : '<div style="padding:10px; text-align:center; color:#666; font-size:12px">No activity recorded yet.</div>'}
+                    </div>
+                </div>
+            `;
+
+            showDialog("Activity Log", 
+                [{ type: 'html', content: html + listHtml }],
+                null,
+                [{ text: "Close", class: "primary", action: closeDialog }]
+            );
+            
+            document.querySelector('.dialog-content').style.width = '800px';
+        }
+
+        function loadFromActivity(repoId, hash) {
+            selectRepo(repoId);
+            loadVersion(hash);
+            closeDialog();
+        }
+
+        function filterActivityLog() {
+            const q = document.getElementById('activity-search').value.toLowerCase();
+            const list = document.getElementById('activity-log-list');
+            const items = list.querySelectorAll('.activity-entry');
+            items.forEach(item => {
+                const text = item.innerText.toLowerCase();
+                item.style.display = text.includes(q) ? 'flex' : 'none';
+            });
+        }
+
+        // --- DATA MANAGEMENT ---
+        function openDataDialog() {
+            showDialog("Data Management", 
+                [{ type: 'html', content: '<div class="helper-text">Manage your library.</div>' }],
+                null,
+                [
+                    { text: 'Export', class: 'primary', action: exportData },
+                    { text: 'Import', class: '', action: () => document.getElementById('file-upload').click() }
+                ]
+            );
+        }
+
+        function exportData() {
+            const dataStr = JSON.stringify(repos, null, 2);
+            const blob = new Blob([dataStr], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `DevHub_Backup_${new Date().toISOString().slice(0,10)}.json`;
+            document.body.appendChild(a); 
+            a.click();
+            document.body.removeChild(a); 
+            URL.revokeObjectURL(url);
+            closeDialog();
+        }
+
+        function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const content = e.target.result;
+
+                // Smart Detection: Is this a Backup JSON or Source Code?
+                if (file.name.endsWith('.json') && content.includes('"commits"') && content.includes('"id"')) {
+                    try {
+                        importDataCache = JSON.parse(content);
+                        processImport(); 
+                    } catch (err) { 
+                        loadTextToEditor(content);
+                    }
+                } else {
+                    // It's an HTML file or other source code
+                    loadTextToEditor(content);
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = ''; 
+        }
+
+        function loadTextToEditor(content) {
+            document.getElementById('code-editor').value = content;
+            handleEditorInput(); // Trigger autosave
+            closeDialog(); 
+        }
+
+        async function processImport() {
+            // Close previous dialog first
+            closeDialog();
+            if (!importDataCache) return;
+            
+            // New Dialog for Import Confirmation
+            showDialog("Import Options",
+                [{ type: 'html', content: `
+                    <div class="helper-text">
+                        Found <strong>${importDataCache.length}</strong> projects in backup.
+                        <ul style="margin-top:8px; padding-left:16px; list-style:disc;">
+                            <li><strong>Merge:</strong> Adds these projects to your current library.</li>
+                            <li><strong>Replace:</strong> Deletes current library and restores this backup.</li>
+                        </ul>
+                    </div>` 
+                }],
+                null,
+                [
+                    { text: 'Merge', class: 'primary', action: async () => {
+                        for (const item of importDataCache) {
+                            if (item.files && item.files.length > 0 && !item.content) item.content = item.files[0].content;
+                            item.updatedAt = Date.now(); 
+                            await IDB.save(db, item);
+                        }
+                        await loadData();
+                        if(repos.length > 0) selectRepo(repos[0].id);
+                        closeDialog();
+                        alert("Merge Successful!");
+                    }},
+                    { text: 'Replace', class: 'danger', action: async () => {
+                        await IDB.clear(db);
+                        repos = [];
+                        
+                        for (const item of importDataCache) {
+                            if (item.files && item.files.length > 0 && !item.content) item.content = item.files[0].content;
+                            if(!item.updatedAt) item.updatedAt = Date.now();
+                            await IDB.save(db, item);
+                        }
+
+                        await loadData();
+                        if(repos.length > 0) {
+                            selectRepo(repos[0].id);
+                        } else {
+                            activeRepoId = null;
+                            document.getElementById('code-editor').value = "";
+                            document.getElementById('current-repo-label').innerText = "No Selection";
+                            updateLineNumbers();
+                        }
+                        closeDialog();
+                        alert("Library Replaced Successfully!");
+                    }},
+                    { text: 'Cancel', action: closeDialog }
+                ]
+            );
+        }
+
+        async function clearData() {
+            closeDialog(); // close main data dialog
+            showDialog("Clear Library", 
+                [{ type: 'html', content: '<div class="helper-text" style="color:#e01b24">DANGER: This will permanently delete ALL repositories and history.</div>' }],
+                null,
+                [
+                    { text: "Yes, Delete Everything", class: "danger", action: async () => {
+                        await IDB.clear(db);
+                        repos = [];
+                        activeRepoId = null;
+                        document.getElementById('code-editor').value = "";
+                        renderExplorer();
+                        closeDialog();
+                    }},
+                    { text: "Cancel", action: closeDialog }
+                ]
+            );
+        }
+
+        // --- SEARCH & REPLACE ---
+        function toggleSearch() {
+            const bar = document.getElementById('search-toolbar');
+            bar.classList.toggle('active');
+            if(bar.classList.contains('active')) document.getElementById('find-input').focus();
+        }
+
+        function findNext() {
+            const q = document.getElementById('find-input').value;
+            if(!q) return;
+            const editor = document.getElementById('code-editor');
+            const text = editor.value;
+            const startPos = editor.selectionEnd;
+            let nextPos = text.indexOf(q, startPos);
+            if(nextPos === -1) nextPos = text.indexOf(q, 0); 
+            
+            if(nextPos !== -1) {
+                editor.focus();
+                editor.setSelectionRange(nextPos, nextPos + q.length);
+            }
+        }
+
+        function replaceOne() {
+            const editor = document.getElementById('code-editor');
+            if(editor.selectionStart !== editor.selectionEnd) {
+                const replacement = document.getElementById('replace-input').value;
+                document.execCommand("insertText", false, replacement);
+                findNext();
+            } else {
+                findNext(); 
+            }
+        }
+
+        function replaceAll() {
+            const q = document.getElementById('find-input').value;
+            const r = document.getElementById('replace-input').value;
+            if(!q) return;
+            const editor = document.getElementById('code-editor');
+            editor.value = editor.value.split(q).join(r);
+            updateLineNumbers();
+            handleEditorInput(); // Trigger autosave
+        }
+
+        // --- DRAG & DROP & DOWNLOAD ---
+        function handleDragOver(e) { e.preventDefault(); document.body.classList.add('dragging'); }
+        function handleDragLeave(e) { document.body.classList.remove('dragging'); }
+        function handleDrop(e) {
+            e.preventDefault();
+            document.body.classList.remove('dragging');
+            const file = e.dataTransfer.files[0];
+            if(!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const content = event.target.result;
+                // Same smart detection as file select
+                if(file.name.endsWith('.json') && content.includes('"commits"') && content.includes('"id"')) {
+                    importDataCache = JSON.parse(content);
+                    processImport();
+                } else {
+                    loadTextToEditor(content);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function downloadActiveFile() {
+            if(!activeRepoId) return;
+            const repo = repos.find(r => r.id === activeRepoId);
+            const blob = new Blob([document.getElementById('code-editor').value], {type: "text/plain"});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${repo.name.replace(/\s/g, '_')}.txt`; 
+            document.body.appendChild(a); 
+            a.click();
+            document.body.removeChild(a); 
+            URL.revokeObjectURL(url);
+        }
+
+        // --- REVERT / RESTORE LOGIC ---
+        function revertToHead() {
+            if(!activeRepoId) return;
+            const repo = repos.find(r => r.id === activeRepoId);
+            const lastCommit = repo.commits && repo.commits.length > 0 ? repo.commits[repo.commits.length - 1] : null;
+
+            if(!lastCommit) {
+                alert("No commits found to revert to.");
+                return;
+            }
+
+            showDialog("Discard Changes?",
+                [{ type: 'html', content: `<div class="helper-text">Are you sure you want to discard unsaved work and revert to <strong>${lastCommit.msg}</strong>?</div>` }],
+                null,
+                [
+                    { text: 'Revert', class: 'danger', action: () => {
+                        document.getElementById('code-editor').value = lastCommit.content || "";
+                        handleEditorInput(); // This will save the reverted state as the new working directory
+                        closeDialog();
+                    }},
+                    { text: 'Cancel', class: '', action: closeDialog }
+                ]
+            );
+        }
+
+        async function restoreVersion(hash) {
+            const repo = repos.find(r => r.id === activeRepoId);
+            const commit = repo.commits.find(c => c.hash === hash);
+            
+            showDialog("Restore Version",
+                [{ type: 'html', content: `<div class="helper-text">Create a new snapshot restoring the state of <strong>"${commit.msg}"</strong>?</div>` }],
+                null,
+                [
+                    { text: 'Restore', class: 'primary', action: async () => {
+                        repo.content = commit.content; 
+                        repo.updatedAt = Date.now();
+                        repo.commits.push({
+                            hash: Math.random().toString(36).substring(2, 9),
+                            msg: `Restored from ${commit.hash} (${commit.msg})`,
+                            date: new Date().toLocaleString(),
+                            content: commit.content
+                        });
+                        await IDB.save(db, repo);
+                        selectRepo(repo.id); 
+                        closeDialog();
+                    }},
+                    { text: 'Cancel', action: closeDialog }
+                ]
+            );
+        }
+
+        // --- DIALOGS ---
+        function showDialog(title, fields, callback, customButtons = null) {
+            document.getElementById('dialog-title').innerText = title;
+            const body = document.getElementById('dialog-body');
+            body.innerHTML = '';
+            
+            document.querySelector('.dialog-content').style.width = '400px';
+            
+            if (fields) {
+                fields.forEach((f, index) => {
+                    const div = document.createElement('div');
+                    if (f.type === 'html') {
+                        div.innerHTML = f.content;
+                    } else {
+                        div.className = 'form-group';
+                        div.innerHTML = `<label class="form-label">${f.label}</label>`;
+                        const input = document.createElement('input');
+                        input.type = 'text';
+                        input.className = 'form-input';
+                        input.value = f.value || '';
+                        input.id = `dialog-input-${index}`;
+                        input.placeholder = f.placeholder || '';
+                        if(index === 0) setTimeout(() => input.focus(), 50);
+                        input.onkeydown = (e) => { if(e.key === 'Enter') document.getElementById('dialog-confirm-btn').click(); }
+                        div.appendChild(input);
+                    }
+                    body.appendChild(div);
+                });
+            }
+
+            const btnRow = document.createElement('div');
+            btnRow.className = 'dialog-btn-row';
+            
+            if (customButtons) {
+                customButtons.forEach(btn => {
+                    const b = document.createElement('button');
+                    b.className = `btn-fedora ${btn.class || ''}`;
+                    b.innerText = btn.text;
+                    b.onclick = btn.action;
+                    btnRow.appendChild(b);
+                });
+            } else {
+                const cancel = document.createElement('button');
+                cancel.className = 'btn-fedora';
+                cancel.innerText = 'Cancel';
+                cancel.onclick = closeDialog;
+                
+                const confirm = document.createElement('button');
+                confirm.className = 'btn-fedora primary';
+                confirm.innerText = 'Confirm';
+                confirm.id = 'dialog-confirm-btn';
+                confirm.onclick = () => {
+                    if(callback) {
+                        const inputs = document.querySelectorAll('.form-input');
+                        const values = Array.from(inputs).map(i => i.value);
+                        callback(values);
+                    }
+                    closeDialog();
+                };
+                btnRow.appendChild(cancel);
+                btnRow.appendChild(confirm);
+            }
+            body.appendChild(btnRow);
+            document.getElementById('dialog-overlay').classList.add('active');
+        }
+
+        function closeDialog() { document.getElementById('dialog-overlay').classList.remove('active'); dialogCallback = null; }
+        document.onkeydown = (e) => { 
+            if(e.key === 'Escape') { 
+                closeDialog(); 
+                hideContextMenu(); 
+                closePreview(); 
+                closeDiff();
+                document.getElementById('search-toolbar').classList.remove('active'); 
+            }
+        };
+
+        // --- ACTIONS ---
+        function openRepoDialog() {
+            showDialog("Create New Repository", 
+                [{ label: "Repository Name", placeholder: "MyWidget" }],
+                (values) => createNewRepoData(values[0])
+            );
+        }
+
+        function openCommitDialog() {
+            if(!activeRepoId) return;
+            const repo = repos.find(r => r.id === activeRepoId);
+            const nextVer = (repo.commits || []).length + 1;
+            showDialog("Commit Snapshot",
+                [{ label: "Message (optional)", placeholder: `v${nextVer}` }],
+                (values) => executeCommit(values[0] || `v${nextVer}`)
+            );
+        }
+
+        function openRenameDialog(id) {
+            const repo = repos.find(r => r.id === id);
+            showDialog("Rename Repo", [{ label: "New Name", value: repo.name }], async (values) => {
+                repo.name = values[0];
+                repo.updatedAt = Date.now();
+                await IDB.save(db, repo);
+                loadData();
+                if(activeRepoId === repo.id) selectRepo(repo.id);
+            });
+        }
+
+        async function createNewRepoData(name) {
+            const now = Date.now();
+            const newRepo = {
+                id: now.toString(),
+                name: name || "Untitled Repo",
+                pinned: false,
+                updatedAt: now,
+                content: '', 
+                commits: [ { hash: 'init', msg: 'Initial Commit', date: new Date().toLocaleString(), content: '' } ]
+            };
+            await IDB.save(db, newRepo); await loadData(); selectRepo(newRepo.id);
+        }
+
+        async function executeCommit(msg) {
+            const repo = repos.find(r => r.id === activeRepoId);
+            const currentContent = document.getElementById('code-editor').value;
+            repo.content = currentContent;
+            repo.updatedAt = Date.now();
+            
+            if(!repo.commits) repo.commits = [];
+            repo.commits.push({ 
+                hash: Math.random().toString(36).substring(2, 9), 
+                msg: msg, 
+                date: new Date().toLocaleString(),
+                content: currentContent 
+            });
+            
+            clearDraft(activeRepoId);
+            await IDB.save(db, repo); 
+            selectRepo(repo.id); 
+            
+            if(backupFileHandle) writeToBackupFile();
+        }
+
+        function loadVersion(hash) {
+            const repo = repos.find(r => r.id === activeRepoId);
+            const commit = repo.commits.find(c => c.hash === hash);
+            if(commit) {
+                document.getElementById('code-editor').value = commit.content || "";
+                handleEditorInput(); // This will create a new draft from the loaded version
+                showDialog("System Notification", 
+                    [{ type: 'html', content: `<div class="helper-text" style="text-align:center">Viewing snapshot:<br><strong style="color:white;font-size:14px;display:block;margin-top:5px">${commit.msg}</strong></div>` }], 
+                    null, 
+                    [{ text: "OK", class: "primary", action: closeDialog }]
+                );
+            }
+        }
+
+        // --- RENDER ---
+        function renderExplorer() {
+            const container = document.getElementById('project-list');
+            container.innerHTML = '';
+            
+            if (repos.length === 0) {
+                container.innerHTML = '<div class="p-4 text-center text-xs text-[#555]">No repositories found.<br>Create one to start.</div>';
+                return;
+            }
+
+            repos.forEach(r => {
+                const wrapper = document.createElement('div');
+                wrapper.className = 'repo-wrapper';
+
+                const isExpanded = expandedRepos.has(r.id);
+                const isActive = r.id === activeRepoId;
+
+                const repoRow = document.createElement('div');
+                repoRow.className = `repo-item ${isActive ? 'active' : ''} ${r.pinned ? 'pinned' : ''}`;
+                repoRow.innerHTML = `
+                    <div class="toggle-btn ${isExpanded ? 'expanded' : ''}" id="toggle-${r.id}">
+                        <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"></path></svg>
+                    </div>
+                    <div class="flex items-center overflow-hidden flex-grow gap-2">
+                        <svg class="pin-icon flex-shrink-0" fill="currentColor" viewBox="0 0 24 24"><path d="M16 12V4H17V2H7V4H8V12L6 14V16H11V22H13V16H18V14L16 12Z" /></svg>
+                        <span class="truncate font-medium">${r.name}</span>
+                    </div>
+                    <span class="timestamp">${formatTime(r.updatedAt)}</span>
+                `;
+                
+                repoRow.onclick = () => selectRepo(r.id);
+                repoRow.querySelector(`#toggle-${r.id}`).onclick = (e) => { e.stopPropagation(); toggleHistory(r.id); };
+                repoRow.oncontextmenu = (e) => showContextMenu(e, 'repo', r.id);
+                wrapper.appendChild(repoRow);
+
+                if (r.commits && r.commits.length > 0) {
+                    const tree = document.createElement('div');
+                    tree.className = `version-tree-wrapper ${isExpanded ? 'visible' : ''}`;
+                    
+                    const groups = {};
+                    [...r.commits].reverse().forEach(c => {
+                        const d = new Date(c.date);
+                        const k = d.toLocaleString('default', {month:'short'}) + ' ' + d.getFullYear();
+                        if(!groups[k]) groups[k] = [];
+                        groups[k].push(c);
+                    });
+
+                    Object.keys(groups).forEach(key => {
+                        const gh = document.createElement('div');
+                        gh.className = 'version-group-header';
+                        gh.innerText = key;
+                        tree.appendChild(gh);
+
+                        groups[key].forEach(c => {
+                            const vItem = document.createElement('div');
+                            vItem.className = 'version-item';
+                            vItem.innerHTML = `
+                                <span class="truncate flex-grow">${c.msg}</span>
+                                <span class="timestamp" style="font-size:8px">${formatTime(c.date)}</span>
+                            `;
+                            vItem.onclick = (e) => { e.stopPropagation(); loadVersion(c.hash); };
+                            vItem.oncontextmenu = (e) => showContextMenu(e, 'version', r.id, c.hash);
+                            tree.appendChild(vItem);
+                        });
+                    });
+                    
+                    wrapper.appendChild(tree);
+                }
+                container.appendChild(wrapper);
+            });
+        }
+
+        function toggleHistory(repoId) {
+            if (expandedRepos.has(repoId)) expandedRepos.delete(repoId);
+            else expandedRepos.add(repoId);
+            renderExplorer();
+        }
+
+        function selectRepo(id) {
+            activeRepoId = id;
+            const repo = repos.find(r => r.id === id);
+            
+            if(repo) {
+                document.getElementById('current-repo-label').innerText = repo.name;
+                
+                // CHECK LOCAL STORAGE DRAFT
+                const draft = localStorage.getItem(`devhub_draft_${id}`);
+                const statusEl = document.getElementById('stat-save-status');
+                const badge = document.getElementById('draft-badge');
+
+                // Logic Updated: Live content is now in repo.content. 
+                // We trust repo.content as the latest state (auto-saved).
+                document.getElementById('code-editor').value = repo.content || "";
+                
+                if (repo.content !== (repo.commits[repo.commits.length-1]?.content || "")) {
+                    statusEl.innerHTML = '<span class="status-dot status-draft"></span>Synced (Uncommitted)';
+                    badge.style.display = 'block';
+                } else {
+                    statusEl.innerHTML = '<span class="status-dot status-saved"></span>Synced';
+                    badge.style.display = 'none';
+                }
+                
+                updateLineNumbers();
+            }
+            renderExplorer();
+        }
+
+        function showContextMenu(e, type, id, hash = null) {
+            e.preventDefault(); e.stopPropagation();
+            const menu = document.getElementById('context-menu');
+            ctxTarget = { type, id, hash };
+            const repo = repos.find(r => r.id === id);
+            
+            let html = '';
+            if (type === 'repo') {
+                html += `<div class="ctx-item" onclick="openRenameDialog('${id}')">Rename Repo</div>`;
+                html += `<div class="ctx-item" onclick="ctxAction('togglePin')">${repo.pinned ? 'Unpin' : 'Pin to Top'}</div>`;
+                html += `<div class="ctx-sep"></div>`;
+                html += `<div class="ctx-item ctx-danger" onclick="ctxAction('deleteRepo')">Delete Repo</div>`;
+            } else if (type === 'version') {
+                // ADDED: Run Preview
+                html += `<div class="ctx-item" onclick="ctxAction('previewVersion')">Run Preview</div>`;
+                html += `<div class="ctx-sep"></div>`;
+                html += `<div class="ctx-item" onclick="ctxAction('compareVersion')">Compare with Current</div>`;
+                html += `<div class="ctx-item" onclick="ctxAction('restoreVersion')">Restore this Version</div>`;
+            }
+            
+            menu.innerHTML = html;
+            menu.style.display = 'flex';
+            let x = e.clientX, y = e.clientY;
+            if (x + 150 > window.innerWidth) x -= 150;
+            if (y + 200 > window.innerHeight) y -= 200;
+            menu.style.left = `${x}px`; menu.style.top = `${y}px`;
+        }
+
+        function hideContextMenu() { document.getElementById('context-menu').style.display = 'none'; }
+
+        async function ctxAction(action) {
+            if (!ctxTarget) return;
+            const { type, id, hash } = ctxTarget;
+            const repo = repos.find(r => r.id === id);
+            hideContextMenu();
+
+            if (action === 'togglePin') {
+                repo.pinned = !repo.pinned; await IDB.save(db, repo); loadData();
+            } else if (action === 'deleteRepo') {
+                showDialog("Delete Repository", 
+                    [{ type: 'html', content: `<div class="helper-text" style="color:#e01b24">Are you sure you want to delete <strong>${repo.name}</strong>? This action cannot be undone.</div>` }],
+                    null,
+                    [
+                        { text: 'Delete', class: 'danger', action: async () => {
+                            await IDB.delete(db, id); 
+                            // Clean up drafts
+                            localStorage.removeItem(`devhub_draft_${id}`);
+                            
+                            activeRepoId = null; 
+                            document.getElementById('code-editor').value=""; 
+                            loadData();
+                            closeDialog();
+                        }},
+                        { text: 'Cancel', action: closeDialog }
+                    ]
+                );
+            } else if (action === 'restoreVersion') {
+                restoreVersion(hash);
+            } else if (action === 'compareVersion') {
+                const commit = repo.commits.find(c => c.hash === hash);
+                openDiffView(commit);
+            } else if (action === 'previewVersion') {
+                const commit = repo.commits.find(c => c.hash === hash);
+                openPreview(commit.content, `Previewing: ${commit.msg}`);
+            }
+        }
+
+        function updateLineNumbers() {
+            const lines = document.getElementById('code-editor').value.split('\n').length;
+            document.getElementById('line-numbers').innerHTML = Array(lines).fill(0).map((_, i) => i + 1).join('<br>');
+        }
+        function syncScroll() { document.getElementById('line-numbers').scrollTop = document.getElementById('code-editor').scrollTop; }
+        function handleKey(e) { 
+            if(e.key === 'Tab') { 
+                e.preventDefault(); 
+                document.execCommand('insertText', false, '  '); 
+            } 
+            if((e.ctrlKey||e.metaKey)&&e.key==='s'){
+                e.preventDefault(); 
+                openCommitDialog();
+            }
+            if((e.ctrlKey||e.metaKey)&&e.key==='f'){
+                e.preventDefault();
+                toggleSearch();
+            }
+            if(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                updateCursorStats();
+            }
+        }
+        
+        function updateCursorStats() {
+            const editor = document.getElementById('code-editor');
+            const text = editor.value;
+            const pos = editor.selectionStart;
+
+            const lines = text.substr(0, pos).split('\n');
+            const lineNum = lines.length;
+            const colNum = lines[lines.length - 1].length + 1;
+
+            document.getElementById('stat-lines').innerText = `Ln ${lineNum}, Col ${colNum}`;
+        }
+        
+        function filterRepos() {
+            const q = document.getElementById('repo-search').value.toLowerCase();
+            const items = document.querySelectorAll('.repo-wrapper'); 
+            items.forEach(i => {
+                const visible = i.innerText.toLowerCase().includes(q);
+                i.style.display = visible ? 'block' : 'none';
+            });
+        }
+        function openPreview(customContent = null, customTitle = null) {
+            document.getElementById('preview-modal').classList.add('active');
+            
+            const titleEl = document.querySelector('#preview-modal .fedora-titlebar span');
+            if(customTitle) {
+                titleEl.innerHTML = customTitle + ` <span style="opacity:0.6; font-weight:400; font-size:11px; margin-left:10px">(Read Only)</span>`;
+            } else {
+                titleEl.innerText = "Preview"; 
+            }
+
+            const content = customContent !== null ? customContent : document.getElementById('code-editor').value;
+            
+            const frame = document.getElementById('preview-frame');
+            const d = frame.contentWindow.document;
+            d.open();
+            d.write(content);
+            d.close();
+        }
+        function closePreview() { document.getElementById('preview-modal').classList.remove('active'); }
+
+        // --- DIFF VIEWER LOGIC ---
+        let diffTargetHash = null;
+
+        function openDiffView(commit) {
+            diffTargetHash = commit.hash;
+            const currentContent = document.getElementById('code-editor').value;
+            const oldContent = commit.content || "";
+            
+            document.getElementById('diff-title-left').innerHTML = `<span>${commit.msg}</span> <span style="opacity:0.5">(${formatTime(commit.date)})</span>`;
+            
+            const oldLines = oldContent.split('\n');
+            const newLines = currentContent.split('\n');
+            const max = Math.max(oldLines.length, newLines.length);
+            
+            let leftHtml = '', rightHtml = '';
+            
+            for(let i = 0; i < max; i++) {
+                const lineOld = oldLines[i] !== undefined ? oldLines[i] : null;
+                const lineNew = newLines[i] !== undefined ? newLines[i] : null;
+                
+                const safeOld = lineOld ? lineOld.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : '';
+                const safeNew = lineNew ? lineNew.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : '';
+
+                let leftClass = '', rightClass = '';
+                
+                if (lineOld === null) {
+                    leftClass = 'diff-empty';
+                    rightClass = 'diff-mod-new';
+                } else if (lineNew === null) {
+                    leftClass = 'diff-mod-old';
+                    rightClass = 'diff-empty';
+                } else if (lineOld !== lineNew) {
+                    leftClass = 'diff-mod-old';
+                    rightClass = 'diff-mod-new';
+                }
+
+                leftHtml += `
+                    <div class="diff-line ${leftClass}">
+                        <div class="diff-num">${lineOld !== null ? i+1 : ''}</div>
+                        <div class="diff-content">${safeOld}</div>
+                    </div>`;
+                    
+                rightHtml += `
+                    <div class="diff-line ${rightClass}">
+                        <div class="diff-num">${lineNew !== null ? i+1 : ''}</div>
+                        <div class="diff-content">${safeNew}</div>
+                    </div>`;
+            }
+
+            document.getElementById('diff-left').innerHTML = leftHtml;
+            document.getElementById('diff-right').innerHTML = rightHtml;
+            document.getElementById('diff-modal').classList.add('active');
+        }
+
+        function closeDiff() {
+            document.getElementById('diff-modal').classList.remove('active');
+            diffTargetHash = null;
+        }
+
+        function syncDiffScroll(source) {
+            const left = document.getElementById('diff-left');
+            const right = document.getElementById('diff-right');
+            if(source === 'left') right.scrollTop = left.scrollTop;
+            else left.scrollTop = right.scrollTop;
+        }
+
+        function mergeToCurrent() {
+            if(diffTargetHash) {
+                restoreVersion(diffTargetHash);
+                closeDiff();
+            }
+        }
+    </script>
+</body>
+</html>
